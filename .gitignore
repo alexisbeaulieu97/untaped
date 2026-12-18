@@ -1,0 +1,25 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Environments and uv
+.venv/
+.uv-cache/
+.env
+
+# Build output (uv build)
+build/
+dist/
+*.egg-info/
+
+# Test, coverage and tool caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+
+# OS files
+.DS_Store

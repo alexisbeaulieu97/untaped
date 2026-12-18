@@ -1,0 +1,1 @@
+[{"plugin": "library", "check": "conventions", "title": "conventions", "detail": "no violations", "status": "pass"}, {"plugin": "library", "check": "conformance", "title": "shelf.book_source", "detail": "shelf's conformance checks pass", "status": "pass"}, {"plugin": "library", "check": "live", "title": "shelf.book_source.books", "detail": "1 item", "status": "pass"}]

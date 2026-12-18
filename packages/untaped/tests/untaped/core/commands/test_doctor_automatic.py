@@ -1,0 +1,137 @@
+"""``automatic`` on doctor checks and rows.
+
+A check marks a fix that needs no value and no input ``automatic``; doctor
+rows carry the flag in every structured format and fail a check that
+declares an automatic fix it cannot have.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from core_test_support.commands.support import (
+    FAIL,
+    WizProfile,
+    make_plugin,
+    root_group,
+    wiz_api,
+    write_config,
+)
+from untaped.sdk import Plugin
+from untaped.sdk.health.doctor import DoctorCheck, DoctorResult, PluginContext
+from untaped.sdk.testing import CliInvoker, CliResult
+
+pytestmark = pytest.mark.usefixtures("_isolated_config")
+
+
+def _doctor(*specs: type[Plugin], args: tuple[str, ...] = ("--format", "json")) -> CliResult:
+    app = root_group("doctor", *specs)
+    return CliInvoker().invoke(app, list(args))
+
+
+def _rows(*specs: type[Plugin], online: bool = False) -> list[dict[str, Any]]:
+    args = ("--format", "json", "--online") if online else ("--format", "json")
+    rows: list[dict[str, Any]] = json.loads(_doctor(*specs, args=args).stdout)
+    return rows
+
+
+def _row(rows: list[dict[str, Any]], check: str) -> dict[str, Any]:
+    return next(row for row in rows if row["check"] == check)
+
+
+def _declaring(
+    *, ok: bool = False, warn: bool = False, fix: str | list[str] | None
+) -> type[Plugin]:
+    def run(_ctx: PluginContext) -> DoctorResult:
+        return DoctorResult(
+            id="svc.check", ok=ok, warn=warn, detail="found it", fix=fix, automatic=True
+        )
+
+    return make_plugin("svc", check=DoctorCheck(title="svc check", run=run))
+
+
+def test_a_result_is_manual_by_default() -> None:
+    assert DoctorResult(id="x", ok=False, detail="d", fix="skills update").automatic is False
+
+
+def test_an_online_fix_is_manual(_isolated_config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WIZ_TOKEN", "t")
+    write_config(_isolated_config, "format_version: 2\nwiz: {server: {url: https://w}}\n")
+    FAIL.append(True)
+    try:
+        wiz = make_plugin("wiz", settings=WizProfile, api=wiz_api())
+        row = _row(_rows(wiz, online=True), "wiz.api")
+    finally:
+        FAIL.clear()
+    assert (row["status"], row["fix"][2:], row["automatic"]) == (
+        "fail",
+        ["auth", "login", "wiz"],
+        False,
+    )
+
+
+def test_every_structured_format_carries_automatic() -> None:
+    spec = _declaring(warn=True, ok=True, fix="skills update")
+    as_json = _row(_rows(spec), "svc.check")
+    assert as_json["automatic"] is True
+    as_yaml = yaml.safe_load(_doctor(spec, args=("--format", "yaml")).stdout)
+    assert _row(as_yaml, "svc.check")["automatic"] is True
+    pipe = _doctor(spec, args=("--format", "pipe")).stdout.splitlines()
+    records = [json.loads(line)["record"] for line in pipe]
+    assert _row(records, "svc.check")["automatic"] is True
+
+
+def test_a_row_without_a_fix_is_never_automatic() -> None:
+    rows = _rows(make_plugin("svc"))
+    assert {row["automatic"] for row in rows} == {False}
+    assert _row(rows, "config")["status"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("fix", "detail"),
+    [
+        (None, "check svc.check declares an automatic fix but no fix"),
+        (
+            "config set svc.base_url <URL>",
+            "check svc.check declares an automatic fix that needs <URL>",
+        ),
+        (
+            ["config", "set", "svc.<KEY>", "<VALUE>"],
+            "check svc.check declares an automatic fix that needs <KEY>, <VALUE>",
+        ),
+    ],
+)
+def test_an_impossible_automatic_fix_fails_its_row(
+    fix: str | list[str] | None, detail: str
+) -> None:
+    other = make_plugin("other")
+    result = _doctor(_declaring(fix=fix), other)
+    assert result.exit_code == 1
+    rows: list[dict[str, Any]] = json.loads(result.stdout)
+    row = _row(rows, "svc.check")
+    assert (row["status"], row["detail"], row["fix"], row["automatic"]) == (
+        "fail",
+        detail,
+        None,
+        False,
+    )
+    # Isolation: the other rows still render.
+    assert any(r["plugin"] == "other" for r in rows)
+
+
+def test_a_passing_row_still_validates_its_automatic_fix() -> None:
+    row = _row(
+        json.loads(_doctor(_declaring(ok=True, fix="auth login <NAME>")).stdout), "svc.check"
+    )
+    assert row["status"] == "fail"
+    assert row["detail"] == "check svc.check declares an automatic fix that needs <NAME>"
+
+
+def test_a_passing_row_with_a_valid_automatic_fix_passes() -> None:
+    row = _row(_rows(_declaring(ok=True, fix="skills update")), "svc.check")
+    assert (row["status"], row["fix"], row["automatic"]) == ("pass", None, False)

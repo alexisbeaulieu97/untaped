@@ -1,0 +1,821 @@
+"""Behavioural tests for the shared record bases in ``untaped.sdk.records``."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import pkgutil
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Any
+
+import pytest
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PlainSerializer,
+    Secret,
+    SecretStr,
+    ValidationError,
+    computed_field,
+    field_serializer,
+    model_serializer,
+)
+
+from untaped.core.commands.records import RegisteredHolder, RegisteredTarget
+from untaped.runtime.run import entered, start_run
+from untaped.runtime.run_output import Diagnostics, current_sink, failure_exit_code
+from untaped.sdk import Plugin
+from untaped.sdk.diagnostic import (
+    Debug,
+    Deprecation,
+    Message,
+    Progress,
+    Pruned,
+    Stale,
+    WireModel,
+)
+from untaped.sdk.errors import ConfigError, HttpStatusError, HttpTransportError
+from untaped.sdk.records import (
+    CheckRecord,
+    Failure,
+    OutcomeRecord,
+    Record,
+    TargetRecord,
+    UtcTimestamp,
+    kind_of,
+    record_model,
+)
+from untaped.sdk.testing import Install, compose_with, install
+
+
+class _Stamped(BaseModel):
+    scanned_at: UtcTimestamp
+
+
+class _CloneOutcome(OutcomeRecord, TargetRecord):
+    repo: str
+
+
+def test_utc_timestamp_renders_rfc3339_z_in_full() -> None:
+    eastern = timezone(timedelta(hours=-5))
+    record = _Stamped(scanned_at=datetime(2026, 1, 2, 3, 4, 5, 678, tzinfo=eastern))
+
+    assert record.scanned_at == datetime(2026, 1, 2, 8, 4, 5, 678, tzinfo=UTC)
+    assert record.model_dump(mode="json") == {"scanned_at": "2026-01-02T08:04:05.000678Z"}
+
+
+def test_utc_timestamp_keeps_microseconds_through_a_json_round_trip() -> None:
+    record = _Stamped(scanned_at=datetime(2026, 1, 2, 3, 4, 5, 250_000, tzinfo=UTC))
+
+    dumped = json.dumps(record.model_dump(mode="json", round_trip=True))
+
+    assert _Stamped.model_validate_json(dumped, strict=True) == record
+
+
+def test_utc_timestamp_takes_naive_values_and_strings_as_utc() -> None:
+    naive = _Stamped(scanned_at=datetime(2026, 1, 2, 3, 4, 5))
+    parsed = _Stamped.model_validate({"scanned_at": "2026-01-02T03:04:05+0000"})
+
+    assert naive.model_dump(mode="json") == {"scanned_at": "2026-01-02T03:04:05Z"}
+    assert parsed.scanned_at == naive.scanned_at
+
+
+def test_outcome_and_target_bases_compose(tmp_path: Path) -> None:
+    row = _CloneOutcome(action="failed", target_path=tmp_path, repo="a/b")
+
+    assert row.failed is True
+    assert row.model_dump(mode="json") == {
+        "action": "failed",
+        "target_path": str(tmp_path),
+        "repo": "a/b",
+    }
+    assert _CloneOutcome(action="skipped", target_path=tmp_path, repo="a/b").failed is False
+
+
+def test_target_path_must_be_absolute() -> None:
+    with pytest.raises(ValidationError, match="target_path must be absolute"):
+        TargetRecord(target_path=Path("relative/dir"))
+
+
+def test_records_are_frozen_and_reject_unknown_fields() -> None:
+    check = CheckRecord(status="pass")
+    with pytest.raises(ValidationError):
+        check.status = "fail"  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        CheckRecord.model_validate({"status": "ok"})
+    with pytest.raises(ValidationError):
+        CheckRecord.model_validate({"status": "pass", "extra": 1})
+
+
+class _BranchOutcome(OutcomeRecord, TargetRecord):
+    repo: str
+    action: str
+    branch: str
+
+
+def test_own_fields_come_before_inherited_base_fields(tmp_path: Path) -> None:
+    row = _CloneOutcome(action="cloned", target_path=tmp_path, repo="a/b")
+
+    assert list(row.model_dump()) == ["repo", "action", "target_path"]
+    assert list(row.model_dump(mode="json")) == ["repo", "action", "target_path"]
+    assert row.model_dump_json().startswith('{"repo":')
+
+
+class _SyncOutcome(OutcomeRecord, TargetRecord):
+    repo: str
+    fetched: int
+    detail: str | None = None
+
+
+def test_an_inherited_action_follows_the_identifying_field(tmp_path: Path) -> None:
+    row = _SyncOutcome(action="synced", target_path=tmp_path, repo="a/b", fetched=3)
+
+    assert list(row.model_dump(mode="json")) == [
+        "repo",
+        "action",
+        "fetched",
+        "detail",
+        "target_path",
+    ]
+
+
+class _ReversedBases(TargetRecord, OutcomeRecord):
+    repo: str
+
+
+class _Bare(OutcomeRecord):
+    pass
+
+
+class _Named(OutcomeRecord):
+    id: int
+    name: str
+    detail: str | None = None
+
+
+def test_action_placement_across_record_shapes(tmp_path: Path) -> None:
+    reversed_row = _ReversedBases(action="cloned", target_path=tmp_path, repo="a/b")
+    assert list(reversed_row.model_dump(mode="json")) == ["repo", "action", "target_path"]
+    bare = _Bare(action="failed", error=Failure.from_exception(ConfigError("x")))
+    assert list(bare.model_dump(mode="json")) == ["action", "error"]
+    named = _Named(id=1, name="n", action="created")
+    assert list(named.model_dump(mode="json")) == ["id", "name", "action", "detail"]
+
+
+def test_redeclared_base_fields_keep_the_subclass_position(tmp_path: Path) -> None:
+    row = _BranchOutcome(repo="a/b", action="updated", branch="main", target_path=tmp_path)
+
+    assert list(row.model_dump(mode="json")) == ["repo", "action", "branch", "target_path"]
+
+
+def test_a_failed_row_carries_the_error_of_the_exception_that_failed_it(tmp_path: Path) -> None:
+    cause = HttpStatusError("HTTP 503", status_code=503, url="https://h/x", system="arc")
+
+    row = _CloneOutcome(
+        action="failed", target_path=tmp_path, repo="a/b", error=Failure.from_exception(cause)
+    )
+
+    assert row.model_dump(mode="json")["error"] == {
+        "category": "unavailable",
+        "system": "arc",
+        "retryable": True,
+        "message": "HTTP 503 for https://h/x",
+        "hint": None,
+        "exit_code": 5,
+        "details": {"status": 503, "url": "https://h/x"},
+    }
+
+
+def test_rows_without_an_error_omit_the_field(tmp_path: Path) -> None:
+    row = _CloneOutcome(action="cloned", target_path=tmp_path, repo="a/b")
+
+    assert "error" not in row.model_dump(mode="json")
+    assert "error" not in row.model_dump()
+
+
+def test_error_info_splits_the_hint_off_an_overridden_message() -> None:
+    cause = ConfigError("rejected\nhint: run `untaped config set arc.token --prompt`")
+
+    info = Failure.from_exception(cause, message="token <redacted> rejected")
+
+    assert (info.category, info.system, info.retryable) == ("config", "local", False)
+    assert info.message == "token <redacted> rejected"
+    info = Failure.from_exception(cause)
+    assert info.message == "rejected"
+    assert info.hint == "run `untaped config set arc.token --prompt`"
+
+
+def test_error_info_of_an_unexpected_exception_is_a_failed_untaped_error() -> None:
+    info = Failure.from_exception(KeyError("id"))
+
+    assert (info.category, info.system, info.message) == ("failed", "untaped", "'id'")
+
+
+def test_building_a_failure_is_pure_and_emitting_it_counts() -> None:
+    with entered(start_run()):
+        info = Failure.from_exception(HttpTransportError("down", system="arc"), message="redacted")
+
+        assert (info.category, info.system, info.message) == ("unavailable", "arc", "redacted")
+        assert failure_exit_code() == 1
+
+        Diagnostics().failure(info)
+        assert failure_exit_code() == 5
+
+
+def test_emitting_a_failure_counts_like_diag_failure() -> None:
+    info = Failure.from_exception(ConfigError("rejected", category="auth"))
+    with entered(start_run()):
+        current_sink().emit(info)
+        assert failure_exit_code() == 4
+
+
+def test_an_interrupt_is_interrupted_everywhere() -> None:
+    info = Failure.from_exception(KeyboardInterrupt())
+    with entered(start_run()):
+        Diagnostics().failure(info)
+        assert (info.category, failure_exit_code()) == ("interrupted", 130)
+
+
+# ---- kinds -----------------------------------------------------------------
+
+
+class Widget(Record):
+    name: str
+
+
+class SpecialWidget(Widget):
+    colour: str
+
+
+class Page[T](Record):
+    items: list[T]
+
+
+class _NoSettings(BaseModel):
+    """Acme configures nothing."""
+
+
+class AcmeTools(Plugin):
+    """Lists the records whose kinds these tests read."""
+
+    settings = _NoSettings
+    records = (Widget, Page)
+
+
+def _acme() -> Install:
+    return install(AcmeTools, names={AcmeTools: "acme-tools"})
+
+
+def test_a_record_takes_its_kind_from_the_plugin_that_lists_it() -> None:
+    with _acme().running():
+        assert kind_of(Widget) == "acme-tools.widget"
+        assert record_model("acme-tools.widget") is Widget
+    assert "kind" not in Widget.model_fields
+
+
+def test_bases_and_unlisted_subclasses_are_kind_less() -> None:
+    with _acme().running():
+        assert [kind_of(base) for base in (Record, OutcomeRecord, TargetRecord, CheckRecord)] == [
+            None,
+            None,
+            None,
+            None,
+        ]
+        assert kind_of(SpecialWidget) is None
+        assert record_model("acme-tools.nothing") is None
+
+
+def test_outside_a_run_only_cores_own_records_have_kinds() -> None:
+    assert kind_of(Widget) is None
+    assert kind_of(Message) == "untaped.message"
+    assert record_model("untaped.message") is Message
+
+
+def test_a_parametrized_generic_record_has_its_generics_kind() -> None:
+    with _acme().running():
+        assert kind_of(Page[int]) == "acme-tools.page"
+
+
+# ---- the round-trip check ----------------------------------------------------
+
+
+class _Nested(BaseModel):
+    token: SecretStr
+
+
+def _join(value: list[str]) -> str:
+    return ",".join(value)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "default", "why"),
+    [
+        (SecretStr, ..., "SecretStr dumps masked"),
+        (list[SecretStr | None], ..., "SecretStr dumps masked"),
+        (Secret[str], ..., "Secret dumps masked"),
+        (_Nested, ..., "SecretStr dumps masked"),
+        (str, Field(exclude=True), r"Field\(exclude=True\)"),
+        (str, Field(serialization_alias="url"), "dumps as 'url'"),
+        (str, Field(alias="Value"), "dumps as 'value'"),
+        (str, Field(validation_alias="url"), "dumps as 'value'"),
+        (int | None, Field(default=None, exclude_if=lambda v: not v), "exclude_if may only"),
+        (int, Field(default=0, exclude_if=lambda v: v == 0), "exclude_if may only"),
+        (Annotated[list[str], PlainSerializer(_join)], ..., "PlainSerializer _join"),
+        ("_Later", ..., "it refers to a type not defined yet"),
+    ],
+)
+def test_a_field_that_loses_data_in_a_json_round_trip_fails_at_definition(
+    annotation: object, default: object, why: str
+) -> None:
+    namespace: dict[str, object] = {"__annotations__": {"value": annotation}}
+    if default is not ...:
+        namespace["value"] = default
+    with pytest.raises(TypeError, match=f"_Lossy(\\.value(\\.token)?)?: {why}.*would lose data"):
+        type("_Lossy", (Record,), namespace)
+
+
+def test_serializers_and_computed_fields_fail_at_definition() -> None:
+    with pytest.raises(TypeError, match="_Joined: field_serializer on tags may not invert"):
+
+        class _Joined(Record):
+            tags: list[str]
+
+            @field_serializer("tags")
+            def _join(self, value: list[str]) -> str:
+                return ",".join(value)
+
+    class _Flat(BaseModel):
+        name: str
+
+        @model_serializer
+        def _dump(self) -> str:
+            return self.name
+
+    with pytest.raises(TypeError, match="value: a model_serializer may not invert"):
+
+        class _Holder(Record):
+            value: _Flat
+
+    with pytest.raises(TypeError, match="computed field owner does not read back"):
+
+        class _Repo(Record):
+            full_name: str
+
+            @computed_field  # type: ignore[prop-decorator]
+            @property
+            def owner(self) -> str:
+                return self.full_name.split("/")[0]
+
+
+class _Tree(BaseModel):
+    children: list[_Tree] = []
+
+
+class _RoundTrips(Record):
+    model_config = ConfigDict(frozen=True, extra="forbid", validate_by_name=True)
+
+    named: str = Field(alias="Named")
+    chosen: str | None = Field(default=None, validation_alias=AliasChoices("chosen", "pick"))
+    by_name: str = Field(default="", validation_alias="byName")
+    at: UtcTimestamp
+    where: Path
+    error: Failure | None = None
+    tree: _Tree = _Tree()
+
+
+class _ByAlias(Record):
+    model_config = ConfigDict(frozen=True, extra="forbid", serialize_by_alias=True)
+
+    html_url: str = Field(alias="url")
+
+
+def test_aliases_validation_accepts_are_allowed() -> None:
+    _assert_round_trips(
+        _RoundTrips(
+            Named="n",
+            pick="c",
+            byName="b",
+            at=datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC),
+            where=Path("/tmp/x"),
+            error=Failure.from_exception(ConfigError("x")),
+            tree=_Tree(children=[_Tree()]),
+        )
+    )
+    _assert_round_trips(_ByAlias(url="https://h/x"))
+
+
+def test_a_deferred_build_is_not_an_unresolved_type() -> None:
+    class _Deferred(Record):
+        model_config = ConfigDict(frozen=True, extra="forbid", defer_build=True)
+
+        name: str
+
+    _assert_round_trips(_Deferred(name="n"))
+
+
+def test_an_alias_validation_is_told_to_ignore_fails_at_definition() -> None:
+    with pytest.raises(TypeError, match=r"_NoAlias\.html_url: dumps as 'url'"):
+
+        class _NoAlias(Record):
+            model_config = ConfigDict(
+                frozen=True,
+                extra="forbid",
+                serialize_by_alias=True,
+                validate_by_alias=False,
+                validate_by_name=True,
+            )
+
+            html_url: str = Field(alias="url")
+
+
+def _assert_round_trips(record: BaseModel) -> None:
+    """Read back the dump ``emit`` writes, in strict JSON mode."""
+    dumped = json.dumps(record.model_dump(mode="json"))
+    assert type(record).model_validate_json(dumped, strict=True) == record
+
+
+#: Core's and the installed plugins' import packages (a test's fake plugin is
+#: a single module, not a package).
+_SHIPPED = frozenset(
+    info.name
+    for info in pkgutil.iter_modules()
+    if info.ispkg and (info.name == "untaped" or info.name.startswith("untaped_"))
+)
+
+
+#: The packages whose every record kind has a sample below.
+_SAMPLED = frozenset({"untaped", "untaped_lint"}) & _SHIPPED
+
+
+def _wire_models() -> set[type[WireModel]]:
+    found: set[type[WireModel]] = set()
+    pending = list(WireModel.__subclasses__())
+    while pending:
+        model = pending.pop()
+        pending.extend(model.__subclasses__())
+        found.add(model)
+    return found
+
+
+def _is_shipped(module: str) -> bool:
+    return module.partition(".")[0] in _SHIPPED
+
+
+def _import_every_shipped_module() -> None:
+    """Import every module of core and the installed plugins, so all their kinds register."""
+    for top in sorted(_SHIPPED):
+        package = importlib.import_module(top)
+        for info in pkgutil.walk_packages(package.__path__, f"{top}."):
+            if not info.name.endswith(".__main__"):
+                importlib.import_module(info.name)
+
+
+def _samples() -> dict[str, WireModel]:
+    from untaped.core.commands.plugins import ContractMethod
+    from untaped.core.commands.records import (
+        ConfigMigrationOutcome,
+        CredentialOutcome,
+        DoctorCheck,
+        FixOutcome,
+        InstalledSkill,
+        PluginCheck,
+        ProjectOutcome,
+        PruneOutcome,
+        RecordedProject,
+        RegisterOutcome,
+        ScaffoldOutcome,
+        SetupStep,
+        Skill,
+        SkillOutcome,
+        StoredCredential,
+        TokenSource,
+    )
+    from untaped.core.config.models import Setting, SettingOutcome
+    from untaped.core.profile.models import (
+        PickedProfile,
+        Profile,
+        ProfileOutcome,
+        ProfilePick,
+        ProfileView,
+    )
+    from untaped.sdk.plugin_records import InstalledPlugin
+    from untaped.sdk.storage.holds import HoldOutcome
+
+    rows: list[WireModel] = [
+        Message(level="warning", message="w", hint="h"),
+        Failure.from_exception(ConfigError("x")),
+        Debug(logger="untaped.http", message="GET"),
+        Progress(
+            message="Syncing · fetching refs 1/2 (3s)",
+            label="Syncing",
+            phase="fetching refs",
+            done=1,
+            total=2,
+            elapsed=3.0,
+            state="running",
+        ),
+        Stale.describe(
+            plugin="hello",
+            subject="shelf",
+            cache="hello.shelf_books",
+            key="k",
+            refreshed_at=datetime(2026, 10, 9, tzinfo=UTC),
+            now=datetime(2026, 10, 10, tzinfo=UTC),
+            max_age=timedelta(hours=1),
+            error=Failure.from_exception(ConfigError("x")),
+        ),
+        Pruned(
+            message=(
+                "removed layout 4 of store hello.shelf at /x/shelf.v4.db (1 B): nothing holds it"
+            ),
+            plugin="hello",
+            store="shelf",
+            layout=4,
+            path="/x/shelf.v4.db",
+            bytes=1,
+        ),
+        RegisterOutcome(
+            action="registered",
+            holder=RegisteredHolder(kind="install", name="3f9a1c2e8b7d"),
+            environment="/x/site-packages",
+            version="11.1.0",
+            targets=[RegisteredTarget(plugin="hello", store="shelf", layout=4)],
+        ),
+        PruneOutcome(
+            what="folder",
+            target_path=Path("/x/plugins/gone"),
+            action="removed",
+            detail="plugin 'gone' isn't installed here (1 B)",
+            bytes=1,
+        ),
+        RecordedProject(
+            name="PROJ-123",
+            path="/x/PROJ-123",
+            state="present",
+            current=True,
+            id="3f9a1c2b7d10",
+            holds={"workspace.repos": ["github.com/acme/api"]},
+        ),
+        ProjectOutcome(
+            action="created",
+            name="PROJ-123",
+            path="/x/PROJ-123",
+            id="3f9a1c2b7d10",
+            detail="/x/PROJ-123 is a project (id 3f9a1c2b7d10)",
+        ),
+        HoldOutcome(
+            action="refused",
+            holder="project PROJ-123",
+            plugin="workspace",
+            item="github.com/acme/web",
+            detail="branch PROJ-123: 2 commits never pushed",
+            hint="push it from /x/PROJ-123/web",
+        ),
+        Deprecation(
+            id="cli untaped hello old",
+            removed_in=12,
+            distribution="untaped-hello",
+            replacement="untaped hello new",
+            hint="h",
+            message="`untaped hello old` is deprecated",
+        ),
+        Setting(key="k", value={"a": [1]}, default=None, source="default", profile=None),
+        SettingOutcome(key="k", profile="default", action="updated"),
+        Profile(name="default", selected=True, keys=3),
+        ProfilePick(
+            name="prod,lab",
+            profiles=[
+                PickedProfile(name="prod", source="env"),
+                PickedProfile(name="lab", source="flag"),
+            ],
+        ),
+        ProfileView(name="work", selected=False, raw=True, data={"github": {"token": "***"}}),
+        ProfileOutcome(name="work", action="renamed", previous_name="old"),
+        ContractMethod(
+            contract="git.repo_source",
+            method="repos",
+            owner="git",
+            stability="experimental",
+            providers=["github", "gitlab"],
+            ranked=["github"],
+        ),
+        PluginCheck(
+            plugin="bin", check="live", title="rack.item_source.items", status="pass", detail="2"
+        ),
+        ScaffoldOutcome(action="created", target_path=Path("/tmp/untaped-bin/pyproject.toml")),
+        TokenSource(profile="default", section="github", source="$GITHUB_TOKEN"),
+        CredentialOutcome(
+            plugin="github",
+            name="token",
+            key="url=https://api.github.com",
+            id="9b07e4",
+            store="pass",
+            action="stored",
+        ),
+        StoredCredential(
+            id="9b07e4",
+            plugin="github",
+            name="token",
+            key="url=https://api.github.com",
+            backend="pass",
+            where="untaped/github/token/9b07e4",
+        ),
+        ConfigMigrationOutcome.model_validate(
+            {"profile": "default", "from": "a.b", "to": "a.c", "action": "renamed", "detail": ""}
+        ),
+        DoctorCheck(
+            check="config",
+            plugin="untaped",
+            status="warn",
+            title="t",
+            detail="d",
+            fix=["config", "migrate"],
+            automatic=True,
+        ),
+        FixOutcome(fix=["config", "migrate"], checks=["config"], action="fixed", detail="d"),
+        SetupStep(step="profile", plugin="untaped", state="todo", detail="d", run=[], secret=False),
+        Skill(name="untaped-hello", description="d"),
+        InstalledSkill(
+            name="untaped-hello",
+            target="claude",
+            scope="user",
+            state="current",
+            target_path=Path("/h/.claude/skills/untaped-hello"),
+        ),
+        SkillOutcome(
+            name="untaped-hello",
+            target="claude",
+            scope="user",
+            target_path=Path("/h/.claude/skills/untaped-hello"),
+            action="updated",
+        ),
+        InstalledPlugin(
+            name="acme",
+            status="ready",
+            distribution="untaped-acme",
+            version="1.0.0",
+            package="untaped_acme",
+            source_dir=Path("/src/untaped_acme"),
+            tests_dir=Path("/tests"),
+        ),
+    ]
+    if "untaped_lint" in _SHIPPED:
+        from untaped_lint.records import (
+            FileLocation,
+            Finding,
+            Rule,
+            ScaffoldOutcome,
+            Tree,
+        )
+
+        rows += [
+            Rule(
+                id="no-print",
+                reads="untaped.installed_plugin",
+                severity="error",
+                summary="No print.",
+            ),
+            Finding(
+                rule="lint.print",
+                severity="error",
+                target="acme",
+                message="print()",
+                location=FileLocation(path="src/a.py", line=3),
+                error=Failure.from_exception(ConfigError("x")),
+            ),
+            Tree(root="/repo", paths=("README.md", "src/a.py")),
+            ScaffoldOutcome(action="created", target_path="/repo/.untaped/lint/no_print.py"),
+        ]
+    return {str(kind_of(type(row))): row for row in rows}
+
+
+def test_every_kind_core_and_lint_print_round_trips_in_json_mode() -> None:
+    _import_every_shipped_module()
+    with compose_with():  # every installed plugin, so each kind is composition's
+        shipped = {
+            kind
+            for model in _wire_models()
+            if model.__module__.partition(".")[0] in _SAMPLED
+            and (kind := kind_of(model)) is not None
+        }
+        samples = _samples()
+
+    assert set(samples) == shipped, "give every kind a package declares a sample here"
+    for sample in samples.values():
+        _assert_round_trips(sample)
+
+
+#: The keys, in order, of the dict rows core's management commands wrote
+#: before each declared a model: a model keeps its row's wire order.
+_ROW_KEYS = {
+    "untaped.token_source": ["profile", "section", "source", "name"],
+    "untaped.credential_outcome": ["plugin", "name", "key", "id", "store", "action"],
+    "untaped.stored_credential": ["id", "plugin", "name", "key", "backend", "where"],
+    "untaped.config_migration_outcome": ["profile", "from", "to", "action", "detail"],
+    "untaped.doctor_check": ["check", "plugin", "status", "title", "detail", "fix", "automatic"],
+    "untaped.fix_outcome": ["fix", "checks", "action", "detail"],
+    "untaped.setup_step": ["step", "plugin", "state", "detail", "run", "secret"],
+    "untaped.skill": ["name", "description"],
+    "untaped.installed_skill": ["name", "target", "scope", "state", "target_path"],
+    "untaped.skill_outcome": ["name", "target", "scope", "target_path", "action"],
+    "untaped.register_outcome": ["holder", "action", "environment", "version", "targets"],
+    "untaped.hold_outcome": ["holder", "action", "plugin", "item", "detail", "hint"],
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_ROW_KEYS))
+def test_a_core_model_writes_its_old_row_keys_in_their_order(kind: str) -> None:
+    with compose_with():  # the samples are keyed by composition's kinds
+        sample = _samples()[kind]
+
+    assert list(json.loads(sample.model_dump_json())) == _ROW_KEYS[kind]
+
+
+def test_a_failed_prune_row_keeps_its_error_before_the_inherited_target_path(
+    tmp_path: Path,
+) -> None:
+    from untaped.core.commands.records import PruneOutcome
+
+    row = PruneOutcome(
+        what="folder",
+        action="failed",
+        detail="",
+        bytes=0,
+        target_path=tmp_path,
+        error=Failure.from_exception(ConfigError("x")),
+    )
+    keys = list(json.loads(row.model_dump_json()))
+    assert keys == ["what", "action", "detail", "bytes", "error", "target_path"]
+
+
+class _Answered(Record):
+    """A service's row passed through: two typed fields, every other one kept."""
+
+    model_config = ConfigDict(extra="allow")
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
+
+    id: int
+    name: str
+    organization: int | str | None = None
+
+
+def test_an_open_record_dumps_the_row_it_was_given_typed_fields_first() -> None:
+    row = {"type": "thing", "id": 7, "links": {"a": [1]}, "name": "n", "url": None}
+
+    answered = _Answered.model_validate(row)
+
+    assert answered.organization is None
+    assert answered.model_dump(mode="json") == row
+    assert list(answered.model_dump(mode="json")) == ["id", "name", "type", "links", "url"]
+    _assert_round_trips(answered)
+
+
+def test_an_open_record_writes_a_field_set_later_and_one_built_in_python() -> None:
+    answered = _Answered.model_validate({"name": "n", "id": 1})
+
+    assert answered.model_copy(update={"organization": "acme"}).model_dump() == {
+        "id": 1,
+        "name": "n",
+        "organization": "acme",
+    }
+    assert _Answered(id=2, name="m", extra=[1]).model_dump() == {"id": 2, "name": "m", "extra": [1]}
+    assert _Answered(id=2, name="m", organization=None).model_dump() == {
+        "id": 2,
+        "name": "m",
+        "organization": None,
+    }
+
+
+class _AnsweredProject(_Answered):
+    """A subclass adding a typed field: the base's identity still leads."""
+
+    clone_url: str | None = None
+
+
+def test_an_open_record_s_subclass_keeps_its_base_identity_first() -> None:
+    row = {"clone_url": "https://git.example.com/acme.git", "name": "n", "id": 3, "type": "p"}
+
+    dumped = _AnsweredProject.model_validate(row).model_dump(mode="json")
+
+    assert list(dumped) == ["id", "name", "clone_url", "type"]
+
+
+def test_an_open_record_keeps_only_json_values() -> None:
+    with pytest.raises(ValidationError):
+        _Answered.model_validate({"id": 1, "name": "n", "when": object()})
+
+
+@pytest.mark.parametrize("extras", [None, dict[str, Any]])
+def test_an_open_record_without_json_typed_extras_fails_at_definition(extras: object) -> None:
+    annotations: dict[str, object] = {"id": int}
+    namespace: dict[str, object] = {"model_config": ConfigDict(extra="allow")}
+    if extras is not None:
+        annotations["__pydantic_extra__"] = extras
+        namespace["__pydantic_extra__"] = Field(init=False)
+    namespace["__annotations__"] = annotations
+    with pytest.raises(TypeError, match=r'_Open: extra="allow" keeps fields no type checks'):
+        type("_Open", (Record,), namespace)

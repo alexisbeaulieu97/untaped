@@ -1,0 +1,60 @@
+# Install pre-commit and pre-push hooks together so the mypy pre-push
+# gate fires without contributors needing to remember
+# ``pre-commit install --hook-type pre-push``.
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-yaml
+        # ``examples/`` and skill examples ship Jinja2-templated YAML (e.g. a
+        # suite with a header) that isn't valid plain YAML before rendering.
+        exclude: ^(examples/|packages/[^/]+/src/[^/]+/skills/[^/]+/examples/)
+      - id: check-toml
+      - id: check-added-large-files
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.12
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: local
+    hooks:
+      # Strict-mypy gate at push time. Mypy is slow enough that running
+      # it per-commit discourages frequent commits; ``pre-push`` catches
+      # regressions before CI without paying the cost on every commit.
+      # ``uv run mypy`` reuses the project venv so the local invocation
+      # matches CI exactly.
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        files: '\.py$|^pyproject\.toml$'
+        stages: [pre-push]
+
+      # Changelog fragments: name, type and format (scripts/changelog.py).
+      - id: changelog-fragments
+        name: changelog fragments
+        entry: uv run python scripts/changelog.py check
+        language: system
+        pass_filenames: false
+        files: ^(changelog\.d/|scripts/changelog\.py$)
+
+      # Dead code in shipped packages ([tool.vulture] in pyproject.toml).
+      - id: vulture
+        name: vulture
+        entry: uv run vulture
+        language: system
+        pass_filenames: false
+        files: '\.py$|^pyproject\.toml$'

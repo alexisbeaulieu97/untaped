@@ -1,0 +1,17 @@
+[project]
+name = "untaped-recipe"
+version = "12.1.0"
+description = "Recipe plugin for untaped."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Alexis Beaulieu", email = "alexisbeaulieu97@gmail.com" }]
+requires-python = ">=3.14.1"
+dependencies = ["jinja2>=3.1.6,<4", "tomlkit>=0.13,<1", "untaped==12.1.0", "untaped-git==12.1.0", "untaped-values==12.1.0"]
+
+[project.entry-points."untaped.plugins"]
+recipe = "untaped_recipe.plugin:RecipePlugin"
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"

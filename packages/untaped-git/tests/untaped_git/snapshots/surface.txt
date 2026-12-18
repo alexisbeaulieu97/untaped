@@ -1,0 +1,428 @@
+# untaped surface 3
+cfg git.caches.repo_source_repos.max_age_seconds integer(minimum=0) default=21600
+cfg git.caches.repo_source_select.max_age_seconds integer(minimum=0) default=21600
+cfg git.extensions.git_host.rank.credential string[] default=[]  [experimental]
+cfg git.extensions.git_host.rank.home string[] default=[]  [experimental]
+cfg git.extensions.git_host.rank.probe_refs string[] default=[]  [experimental]
+cfg git.extensions.repo_source.rank.repos string[] default=[]  [experimental]
+cfg git.extensions.repo_source.rank.select string[] default=[]  [experimental]
+cfg git.extensions.repo_source.rank.to_repo string[] default=[]  [experimental]
+cfg git.extensions.repo_source.rank.to_selector string[] default=[]  [experimental]
+cfg git.probe_parallel integer(maximum=32,minimum=1) default=8
+cfg git.store_dir string(format=path)? default=unset
+cfg git.untaped_helper_only boolean default=false
+cli untaped git
+cli untaped git credential --nonce VALUE default=unset
+cli untaped git credential ACTION
+cli untaped git credential ACTION choice=erase
+cli untaped git credential ACTION choice=get
+cli untaped git credential ACTION choice=store
+cli untaped git hosts
+cli untaped git hosts --columns VALUE... default=unset
+cli untaped git hosts --columns alias=-c
+cli untaped git hosts --format VALUE default=table
+cli untaped git hosts --format alias=-f
+cli untaped git hosts --format choice=json
+cli untaped git hosts --format choice=pipe
+cli untaped git hosts --format choice=raw
+cli untaped git hosts --format choice=table
+cli untaped git hosts --format choice=yaml
+cli untaped git store
+cli untaped git store --columns VALUE... default=unset
+cli untaped git store --columns alias=-c
+cli untaped git store --format VALUE default=table
+cli untaped git store --format alias=-f
+cli untaped git store --format choice=json
+cli untaped git store --format choice=pipe
+cli untaped git store --format choice=raw
+cli untaped git store --format choice=table
+cli untaped git store --format choice=yaml
+contract git.Credential(password, username)
+contract git.Credential.password string(format=password)
+contract git.Credential.username string
+contract git.Credential.verify_tls boolean|string(format=path) default=true
+contract git.Failure(category, message, system)
+contract git.Failure.category choice=auth
+contract git.Failure.category choice=config
+contract git.Failure.category choice=conflict
+contract git.Failure.category choice=failed
+contract git.Failure.category choice=interrupted
+contract git.Failure.category choice=invalid
+contract git.Failure.category choice=not_found
+contract git.Failure.category choice=permission
+contract git.Failure.category choice=unavailable
+contract git.Failure.category choice=usage
+contract git.Failure.category string
+contract git.Failure.details object default={}
+contract git.Failure.exit_code integer default=1
+contract git.Failure.hint string? default=None
+contract git.Failure.item string? default=None
+contract git.Failure.message string
+contract git.Failure.retryable boolean default=false
+contract git.Failure.system string
+contract git.ProbedRepo(url)  [experimental]
+contract git.ProbedRepo.default_branch string? default=None  [experimental]
+contract git.ProbedRepo.failure Failure? default=None  [experimental]
+contract git.ProbedRepo.refs object default={}  [experimental]
+contract git.ProbedRepo.url string  [experimental]
+contract git.RefProbe()  [experimental]
+contract git.RefProbe.exhausted boolean default=false  [experimental]
+contract git.RefProbe.remaining integer? default=None  [experimental]
+contract git.RefProbe.repos ProbedRepo[] default=[]  [experimental]
+contract git.RefProbe.reset_at string(format=date-time)? default=None  [experimental]
+contract git.Repo(name, url)  [experimental]
+contract git.Repo.archived boolean default=false  [experimental]
+contract git.Repo.default_branch string? default=None  [experimental]
+contract git.Repo.description string? default=None  [experimental]
+contract git.Repo.name string(pattern=^[^/\s]+(/[^/\s]+)*$)  [experimental]
+contract git.Repo.source Source? default=None  [experimental]
+contract git.Repo.url string  [experimental]
+contract git.RepoSelector()  [experimental]
+contract git.RepoSelector.match string[] default=[]  [experimental]
+contract git.RepoSelector.source Source? default=None  [experimental]
+contract git.Source(kind, plugin)
+contract git.Source.kind string
+contract git.Source.plugin string
+contract git.Source.record object default={}
+contract git.git_host abstract=credential,home  [experimental]
+contract git.git_host.credential(url: string) -> Credential?  [experimental]
+contract git.git_host.home() -> string?  [experimental]
+contract git.git_host.probe_refs(urls: string[], *, kinds: string[], default_branch_only: boolean, parallel: integer) -> RefProbe  [experimental]
+contract git.repo_source abstract=repos  [experimental]
+contract git.repo_source.repos() -> Repo[]  [experimental]
+contract git.repo_source.select(selector: RepoSelector) -> Repo[]  [experimental]
+contract git.repo_source.to_repo(item: Repo) -> Repo  [experimental]
+contract git.repo_source.to_selector(item: any) -> RepoSelector  [experimental]
+record git.RepoCount
+record git.RepoCount.repos integer
+record git.RepoCount.size_bytes integer
+record git.host
+record git.host.credential boolean
+record git.host.helpers_first string[]
+record git.host.host string
+record git.host.missing_helper string?
+record git.host.plugins string[]
+record git.repo  [experimental]
+record git.repo.archived boolean  [experimental]
+record git.repo.default_branch string?  [experimental]
+record git.repo.description string?  [experimental]
+record git.repo.name string(pattern=^[^/\s]+(/[^/\s]+)*$)  [experimental]
+record git.repo.source Source?  [experimental]
+record git.repo.url string  [experimental]
+record git.repo_selector  [experimental]
+record git.repo_selector.match string[]  [experimental]
+record git.repo_selector.source Source?  [experimental]
+record git.store_report
+record git.store_report.exclusive_bytes object
+record git.store_report.filter_ignored object
+record git.store_report.gc_log string[]
+record git.store_report.git_version string?
+record git.store_report.held_by_branches RepoCount
+record git.store_report.loose_objects integer
+record git.store_report.packs_max integer
+record git.store_report.packs_median number
+record git.store_report.repos integer
+record git.store_report.size_bytes integer
+record git.store_report.store_dir string
+record git.store_report.unowned RepoCount
+record git.store_report.used_by object
+sdk untaped_git.api.Credential(*, username, password)
+sdk untaped_git.api.Credential(verify_tls=) default=true
+sdk untaped_git.api.Credential.password
+sdk untaped_git.api.Credential.username
+sdk untaped_git.api.Credential.verify_tls
+sdk untaped_git.api.GitCommandError base=untaped.sdk.UntapedError
+sdk untaped_git.api.GitCommandError(category=) default=None
+sdk untaped_git.api.GitCommandError(hint=) default=None
+sdk untaped_git.api.GitCommandError(message)
+sdk untaped_git.api.GitCommandError(returncode=) default=None
+sdk untaped_git.api.GitCommandError(stderr=) default=""
+sdk untaped_git.api.GitCommandError(system=) default=None
+sdk untaped_git.api.GitCommandError(timed_out=) default=false
+sdk untaped_git.api.GitCommandError.system class
+sdk untaped_git.api.GitHost base=untaped.sdk.contracts.Contract  [experimental]
+sdk untaped_git.api.GitHost implement=credential,home  [experimental]
+sdk untaped_git.api.GitResult(returncode, stdout, stderr)
+sdk untaped_git.api.GitResult.returncode
+sdk untaped_git.api.GitResult.stderr
+sdk untaped_git.api.GitResult.stdout
+sdk untaped_git.api.GitResult.text
+sdk untaped_git.api.GitUrl
+sdk untaped_git.api.HostAuth(plugin, credential)
+sdk untaped_git.api.HostAuth.credential
+sdk untaped_git.api.HostAuth.plugin
+sdk untaped_git.api.HostBudget(*, plugin, host)
+sdk untaped_git.api.HostBudget(exhausted=) default=false
+sdk untaped_git.api.HostBudget(remaining=) default=None
+sdk untaped_git.api.HostBudget(reset_at=) default=None
+sdk untaped_git.api.HostBudget.exhausted
+sdk untaped_git.api.HostBudget.host
+sdk untaped_git.api.HostBudget.plugin
+sdk untaped_git.api.HostBudget.remaining
+sdk untaped_git.api.HostBudget.reset_at
+sdk untaped_git.api.Prefetched(store)
+sdk untaped_git.api.Prefetched.run(argv)
+sdk untaped_git.api.Prefetched.run(capture=) default=true
+sdk untaped_git.api.Prefetched.run(check=) default=true
+sdk untaped_git.api.Prefetched.run(locale_c=) default=true
+sdk untaped_git.api.Prefetched.run(stdin=) default=None
+sdk untaped_git.api.Prefetched.run(timeout=) default=None
+sdk untaped_git.api.ProbeResult()
+sdk untaped_git.api.ProbeResult(budgets=) default=[]
+sdk untaped_git.api.ProbeResult(fallbacks=) default={}
+sdk untaped_git.api.ProbeResult(repos=) default={}
+sdk untaped_git.api.ProbeResult.budgets
+sdk untaped_git.api.ProbeResult.fallbacks
+sdk untaped_git.api.ProbeResult.repos
+sdk untaped_git.api.ProbedRepo base=untaped.sdk.Record  [experimental]
+sdk untaped_git.api.ProbedRepo extra=forbid  [experimental]
+sdk untaped_git.api.ProbedRepo(*, url)  [experimental]
+sdk untaped_git.api.ProbedRepo(default_branch=) default=None  [experimental]
+sdk untaped_git.api.ProbedRepo(failure=) default=None  [experimental]
+sdk untaped_git.api.ProbedRepo(refs=) default={}  [experimental]
+sdk untaped_git.api.ProbedRepo.default_branch  [experimental]
+sdk untaped_git.api.ProbedRepo.failure  [experimental]
+sdk untaped_git.api.ProbedRepo.refs  [experimental]
+sdk untaped_git.api.ProbedRepo.url  [experimental]
+sdk untaped_git.api.RefDelta()
+sdk untaped_git.api.RefDelta(added@1=) default=<computed>
+sdk untaped_git.api.RefDelta(moved@2=) default=<computed>
+sdk untaped_git.api.RefDelta(pruned@3=) default=<computed>
+sdk untaped_git.api.RefDelta.added
+sdk untaped_git.api.RefDelta.moved
+sdk untaped_git.api.RefDelta.pruned
+sdk untaped_git.api.RefMove(old, new)
+sdk untaped_git.api.RefMove.new
+sdk untaped_git.api.RefMove.old
+sdk untaped_git.api.RefProbe base=untaped.sdk.Record  [experimental]
+sdk untaped_git.api.RefProbe extra=forbid  [experimental]
+sdk untaped_git.api.RefProbe()  [experimental]
+sdk untaped_git.api.RefProbe(exhausted=) default=false  [experimental]
+sdk untaped_git.api.RefProbe(remaining=) default=None  [experimental]
+sdk untaped_git.api.RefProbe(repos=) default=[]  [experimental]
+sdk untaped_git.api.RefProbe(reset_at=) default=None  [experimental]
+sdk untaped_git.api.RefProbe.exhausted  [experimental]
+sdk untaped_git.api.RefProbe.remaining  [experimental]
+sdk untaped_git.api.RefProbe.repos  [experimental]
+sdk untaped_git.api.RefProbe.reset_at  [experimental]
+sdk untaped_git.api.Released()
+sdk untaped_git.api.Released(branches@3=) default=[]
+sdk untaped_git.api.Released(foreign_worktrees@2=) default=[]
+sdk untaped_git.api.Released(plugins@1=) default=<computed>
+sdk untaped_git.api.Released(refs@5=) default=[]
+sdk untaped_git.api.Released(stash@4=) default=false
+sdk untaped_git.api.Released.branches
+sdk untaped_git.api.Released.foreign_worktrees
+sdk untaped_git.api.Released.kept()
+sdk untaped_git.api.Released.plugins
+sdk untaped_git.api.Released.refs
+sdk untaped_git.api.Released.stash
+sdk untaped_git.api.Removed()
+sdk untaped_git.api.Removed(freed_bytes@1=) default=0
+sdk untaped_git.api.Removed.freed_bytes
+sdk untaped_git.api.Repo base=untaped.sdk.Issued  [experimental]
+sdk untaped_git.api.Repo base=untaped.sdk.Record  [experimental]
+sdk untaped_git.api.Repo extra=forbid  [experimental]
+sdk untaped_git.api.Repo(*, name, url)  [experimental]
+sdk untaped_git.api.Repo(archived=) default=false  [experimental]
+sdk untaped_git.api.Repo(default_branch=) default=None  [experimental]
+sdk untaped_git.api.Repo(description=) default=None  [experimental]
+sdk untaped_git.api.Repo(source=) default=None  [experimental]
+sdk untaped_git.api.Repo.archived  [experimental]
+sdk untaped_git.api.Repo.default_branch  [experimental]
+sdk untaped_git.api.Repo.description  [experimental]
+sdk untaped_git.api.Repo.name  [experimental]
+sdk untaped_git.api.Repo.url  [experimental]
+sdk untaped_git.api.RepoFinder()  [experimental]
+sdk untaped_git.api.RepoFinder(offer_url=) default=true  [experimental]
+sdk untaped_git.api.RepoFinder.admit(repo)  [experimental]
+sdk untaped_git.api.RepoFinder.reask(repo)  [experimental]
+sdk untaped_git.api.RepoFinder.resolve(ident)  [experimental]
+sdk untaped_git.api.RepoFinder.resolve(progress=) default=NO_PROGRESS  [experimental]
+sdk untaped_git.api.RepoName
+sdk untaped_git.api.RepoSelector base=untaped.sdk.Issued  [experimental]
+sdk untaped_git.api.RepoSelector base=untaped.sdk.Record  [experimental]
+sdk untaped_git.api.RepoSelector extra=forbid  [experimental]
+sdk untaped_git.api.RepoSelector()  [experimental]
+sdk untaped_git.api.RepoSelector(match=) default=[]  [experimental]
+sdk untaped_git.api.RepoSelector(source=) default=None  [experimental]
+sdk untaped_git.api.RepoSelector.match  [experimental]
+sdk untaped_git.api.RepoSource base=untaped.sdk.contracts.Contract  [experimental]
+sdk untaped_git.api.RepoSource implement=repos  [experimental]
+sdk untaped_git.api.RepoStore(map_error=) default=None callback(1)
+sdk untaped_git.api.RepoStore(path, *, url, plugin, error)
+sdk untaped_git.api.RepoStore(plain_clone=) default=false
+sdk untaped_git.api.RepoStore.checkout(worktree, ref)
+sdk untaped_git.api.RepoStore.delete_refs(names)
+sdk untaped_git.api.RepoStore.exists()
+sdk untaped_git.api.RepoStore.fetch()
+sdk untaped_git.api.RepoStore.fetch(branches=) default=[]
+sdk untaped_git.api.RepoStore.fetch(progress=) default=NO_PROGRESS
+sdk untaped_git.api.RepoStore.fetch(prune=) default=false
+sdk untaped_git.api.RepoStore.fetch(tags=) default=[]
+sdk untaped_git.api.RepoStore.for_url(map_error=) default=None callback(1)
+sdk untaped_git.api.RepoStore.for_url(plain_clone=) default=false
+sdk untaped_git.api.RepoStore.for_url(url, *, plugin, error)
+sdk untaped_git.api.RepoStore.has_part()
+sdk untaped_git.api.RepoStore.lock_worktree(worktree, *, reason)
+sdk untaped_git.api.RepoStore.locked()  [experimental]
+sdk untaped_git.api.RepoStore.ls_tree(paths@2=) default=[]
+sdk untaped_git.api.RepoStore.ls_tree(tree)
+sdk untaped_git.api.RepoStore.owned_by(map_error=) default=None callback(1)
+sdk untaped_git.api.RepoStore.owned_by(plain_clone=) default=false
+sdk untaped_git.api.RepoStore.owned_by(plugin, *, error)
+sdk untaped_git.api.RepoStore.path
+sdk untaped_git.api.RepoStore.prefetch()
+sdk untaped_git.api.RepoStore.prefetch(blobs=) default=[]
+sdk untaped_git.api.RepoStore.prefetch(history=) default=[]
+sdk untaped_git.api.RepoStore.prefetch(paths=) default=[]
+sdk untaped_git.api.RepoStore.prefetch(progress=) default=NO_PROGRESS
+sdk untaped_git.api.RepoStore.prefetch(trees=) default=[]
+sdk untaped_git.api.RepoStore.prefetched()
+sdk untaped_git.api.RepoStore.prefetched(blobs=) default=[]
+sdk untaped_git.api.RepoStore.prefetched(paths=) default=[]
+sdk untaped_git.api.RepoStore.prefetched(progress=) default=NO_PROGRESS
+sdk untaped_git.api.RepoStore.prefetched(trees=) default=[]
+sdk untaped_git.api.RepoStore.private_file
+sdk untaped_git.api.RepoStore.read_private(model)  [experimental]
+sdk untaped_git.api.RepoStore.ref(name)
+sdk untaped_git.api.RepoStore.refs()
+sdk untaped_git.api.RepoStore.relative(ref)
+sdk untaped_git.api.RepoStore.release()
+sdk untaped_git.api.RepoStore.release(branches=) default=[]
+sdk untaped_git.api.RepoStore.release(unless_in_use=) default=false
+sdk untaped_git.api.RepoStore.repair_worktree(worktree)
+sdk untaped_git.api.RepoStore.roots
+sdk untaped_git.api.RepoStore.run(argv)
+sdk untaped_git.api.RepoStore.run(capture=) default=false
+sdk untaped_git.api.RepoStore.run(check=) default=true
+sdk untaped_git.api.RepoStore.run(locale_c=) default=true
+sdk untaped_git.api.RepoStore.run(stdin=) default=None
+sdk untaped_git.api.RepoStore.run(timeout=) default=None
+sdk untaped_git.api.RepoStore.url
+sdk untaped_git.api.RepoStore.worktree_add(branch=) default=None
+sdk untaped_git.api.RepoStore.worktree_add(lock_reason=) default=None
+sdk untaped_git.api.RepoStore.worktree_add(path, ref)
+sdk untaped_git.api.RepoStore.worktree_owners()
+sdk untaped_git.api.RepoStore.worktrees_under(path)
+sdk untaped_git.api.RepoStore.write_private()  [experimental]
+sdk untaped_git.api.RepoStore.write_private(refreshed_at=) default=None  [experimental]
+sdk untaped_git.api.RepoStore.write_private(value@1=) default=None  [experimental]
+sdk untaped_git.api.RepoStore.write_worktree_config(worktree)
+sdk untaped_git.api.Selection(note@2=) default=None  [experimental]
+sdk untaped_git.api.Selection(repos)  [experimental]
+sdk untaped_git.api.Selection.note  [experimental]
+sdk untaped_git.api.Selection.repos  [experimental]
+sdk untaped_git.api.TreeEntry base=untaped.sdk.Record
+sdk untaped_git.api.TreeEntry extra=forbid
+sdk untaped_git.api.TreeEntry(*, mode, type, oid, path)
+sdk untaped_git.api.TreeEntry.mode
+sdk untaped_git.api.TreeEntry.oid
+sdk untaped_git.api.TreeEntry.path
+sdk untaped_git.api.TreeEntry.type
+sdk untaped_git.api.check_names(names)
+sdk untaped_git.api.clone(branch=) default=None  [experimental]
+sdk untaped_git.api.clone(url, dest)  [experimental]
+sdk untaped_git.api.default_branch(url)
+sdk untaped_git.api.git_toplevel(git=) default=git
+sdk untaped_git.api.git_toplevel(path)
+sdk untaped_git.api.git_toplevel(timeout=) default=30.0
+sdk untaped_git.api.looks_like_url(ident)  [experimental]
+sdk untaped_git.api.ls_remote(patterns@2=) default=[]
+sdk untaped_git.api.ls_remote(url)
+sdk untaped_git.api.probe_refs(default_branch_only=) default=false
+sdk untaped_git.api.probe_refs(default_branches=) default=None
+sdk untaped_git.api.probe_refs(kinds=) default=["heads","tags"]
+sdk untaped_git.api.probe_refs(on_progress=) default=None callback(2)
+sdk untaped_git.api.probe_refs(parallel=) default=None
+sdk untaped_git.api.probe_refs(urls)
+sdk untaped_git.api.repo_url_parts(url)
+sdk untaped_git.api.run_git(args, *, timeout)
+sdk untaped_git.api.run_git(attempts=) default=3
+sdk untaped_git.api.run_git(auth_config=) default=None
+sdk untaped_git.api.run_git(batch_ssh=) default=true
+sdk untaped_git.api.run_git(capture=) default=false
+sdk untaped_git.api.run_git(ceiling=) default=false
+sdk untaped_git.api.run_git(check=) default=true
+sdk untaped_git.api.run_git(config=) default=None
+sdk untaped_git.api.run_git(cwd=) default=None
+sdk untaped_git.api.run_git(env=) default=None
+sdk untaped_git.api.run_git(git=) default=git
+sdk untaped_git.api.run_git(git_dir=) default=None
+sdk untaped_git.api.run_git(locale_c=) default=true
+sdk untaped_git.api.run_git(retry_transient=) default=false
+sdk untaped_git.api.run_git(sleep=) default=<computed> callback(1)
+sdk untaped_git.api.run_git(stdin=) default=None
+sdk untaped_git.api.select_repos(plugin, selector)  [experimental]
+sdk untaped_git.api.select_repos(refresh=) default=None  [experimental]
+sdk untaped_git.api.store_key(url)
+sdk untaped_git.api.store_root()
+sdk untaped_git.api.typed_repo(url)  [experimental]
+sdk untaped_git.api.validate_git_url(value)
+sdk untaped_git.testing.GitRemote(path, work, url)  [experimental]
+sdk untaped_git.testing.GitRemote.allow_filter()  [experimental]
+sdk untaped_git.testing.GitRemote.allow_filter(on@1=) default=true  [experimental]
+sdk untaped_git.testing.GitRemote.branch(at@2=) default=main  [experimental]
+sdk untaped_git.testing.GitRemote.branch(name)  [experimental]
+sdk untaped_git.testing.GitRemote.branches(at@2=) default=main  [experimental]
+sdk untaped_git.testing.GitRemote.branches(names)  [experimental]
+sdk untaped_git.testing.GitRemote.commit(branch=) default=main  [experimental]
+sdk untaped_git.testing.GitRemote.commit(path, text)  [experimental]
+sdk untaped_git.testing.GitRemote.delete_branch(name)  [experimental]
+sdk untaped_git.testing.GitRemote.drop_pack(*, on_call)  [experimental]
+sdk untaped_git.testing.GitRemote.drop_pack(times=) default=1  [experimental]
+sdk untaped_git.testing.GitRemote.oid(rev)  [experimental]
+sdk untaped_git.testing.GitRemote.packs_requested()  [experimental]
+sdk untaped_git.testing.GitRemote.path  [experimental]
+sdk untaped_git.testing.GitRemote.refuse_by_oid()  [experimental]
+sdk untaped_git.testing.GitRemote.spread(at@2=) default=main  [experimental]
+sdk untaped_git.testing.GitRemote.spread(names)  [experimental]
+sdk untaped_git.testing.GitRemote.tag(at@2=) default=main  [experimental]
+sdk untaped_git.testing.GitRemote.tag(message=) default=None  [experimental]
+sdk untaped_git.testing.GitRemote.tag(name)  [experimental]
+sdk untaped_git.testing.GitRemote.url  [experimental]
+sdk untaped_git.testing.GitRemote.work  [experimental]
+sdk untaped_git.testing.Host base=untaped.sdk.contracts.Contract  [experimental]
+sdk untaped_git.testing.Host base=untaped.sdk.contracts.Provider  [experimental]
+sdk untaped_git.testing.Host base=untaped_git.api.GitHost  [experimental]
+sdk untaped_git.testing.Host implement=  [experimental]
+sdk untaped_git.testing.Host.credential(url)  [experimental]
+sdk untaped_git.testing.Host.home()  [experimental]
+sdk untaped_git.testing.Host.served class  [experimental]
+sdk untaped_git.testing.Listing base=untaped.sdk.contracts.Contract  [experimental]
+sdk untaped_git.testing.Listing base=untaped.sdk.contracts.Provider  [experimental]
+sdk untaped_git.testing.Listing base=untaped_git.api.RepoSource  [experimental]
+sdk untaped_git.testing.Listing implement=  [experimental]
+sdk untaped_git.testing.Listing.calls class  [experimental]
+sdk untaped_git.testing.Listing.error class  [experimental]
+sdk untaped_git.testing.Listing.not_ready class  [experimental]
+sdk untaped_git.testing.Listing.ready() -> NotReady?  [experimental]
+sdk untaped_git.testing.Listing.repos()  [experimental]
+sdk untaped_git.testing.Listing.rows class  [experimental]
+sdk untaped_git.testing.conformance(provider)  [experimental]
+sdk untaped_git.testing.git_remote(base)  [experimental]
+sdk untaped_git.testing.git_remote(host=) default=git.example  [experimental]
+sdk untaped_git.testing.git_remote(name@2=) default=app  [experimental]
+sdk untaped_git.testing.git_shim(bin_dir, monkeypatch)  [experimental]
+sdk untaped_git.testing.git_shim(refuse_stdin=) default=false  [experimental]
+sdk untaped_git.testing.git_shim(stall_maintenance=) default=None  [experimental]
+sdk untaped_git.testing.git_shim(stall_stdin_fetch=) default=None  [experimental]
+sdk untaped_git.testing.git_shim(version=) default=None  [experimental]
+sdk untaped_git.testing.global_config(add=) default=false  [experimental]
+sdk untaped_git.testing.global_config(key, value)  [experimental]
+sdk untaped_git.testing.host(served)  [experimental]
+sdk untaped_git.testing.hostile_git_home()  [experimental]
+sdk untaped_git.testing.invalid_repo(host@2=) default=gitlab.example  [experimental]
+sdk untaped_git.testing.invalid_repo(name)  [experimental]
+sdk untaped_git.testing.listing()  [experimental]
+sdk untaped_git.testing.listing(*rows)  [experimental]
+sdk untaped_git.testing.listing(error=) default=None  [experimental]
+sdk untaped_git.testing.listing(not_ready=) default=None  [experimental]
+sdk untaped_git.testing.make_repo(**fields)  [experimental]
+sdk untaped_git.testing.make_repo(host@2=) default=github.com  [experimental]
+sdk untaped_git.testing.make_repo(name)  [experimental]
+sdk untaped_git.testing.rank()  [experimental]
+sdk untaped_git.testing.rank(*plugins)  [experimental]
+sdk untaped_git.testing.rank(contract=) default=repo_source  [experimental]
+sdk untaped_git.testing.rank(method=) default=None  [experimental]
+sdk untaped_git.testing.trace2_events(path)  [experimental]

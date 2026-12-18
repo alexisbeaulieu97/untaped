@@ -1,0 +1,66 @@
+"""The first-party GitHub plugin contributes a ``doctor --online`` probe."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import respx
+
+from core_test_support.commands.support import write_config
+from untaped.runtime import bootstrap
+from untaped.runtime.registry import PluginCandidate
+from untaped.sdk.testing import CliInvoker
+
+pytestmark = pytest.mark.usefixtures("_isolated_config", "fresh_composition")
+
+_CONFIG = """\
+format_version: 2
+github:
+  server: {url: https://api.github.com}
+"""
+
+
+@pytest.fixture(autouse=True)
+def _tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The token: a credential reads no config setting."""
+    monkeypatch.setenv("GH_TOKEN", "ghp_test")
+
+
+def _online_rows(candidates: tuple[PluginCandidate, ...], *args: str) -> dict[str, dict[str, Any]]:
+    root = bootstrap.build_root_app(candidates=candidates)
+    result = CliInvoker().invoke(root.meta, ["doctor", "--online", "--format", "json", *args])
+    assert result.stdout, result.output
+    return {row["check"]: row for row in json.loads(result.stdout)}
+
+
+def _mock_services(mock: respx.MockRouter, *, github_status: int = 200) -> None:
+    mock.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(github_status, json={"login": "octocat", "id": 1})
+    )
+
+
+def test_each_configured_service_is_contacted(
+    _isolated_config: Path, first_party_candidates: tuple[PluginCandidate, ...]
+) -> None:
+    write_config(_isolated_config, _CONFIG)
+    with respx.mock(assert_all_called=True) as mock:
+        _mock_services(mock)
+        rows = _online_rows(first_party_candidates)
+    assert rows["github.api"]["status"] == "pass"
+    assert rows["github.api"]["detail"] == "authenticated as octocat"
+
+
+def test_a_rejected_token_names_the_fix(
+    _isolated_config: Path, first_party_candidates: tuple[PluginCandidate, ...]
+) -> None:
+    write_config(_isolated_config, _CONFIG)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_services(mock, github_status=401)
+        rows = _online_rows(first_party_candidates)
+    row = rows["github.api"]
+    assert row["status"] == "fail"
+    assert row["fix"] == ["--profile", "default", "auth", "login", "github"]
